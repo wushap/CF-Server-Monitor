@@ -100,7 +100,6 @@
         </div>
       </div>
     </div>
-    <div class="server-space"></div>
     <ServerLatencyPanel
       :show-three-net-details="sysConfig.show_three_net_details"
       :has-three-net-details="hasThreeNetDetails"
@@ -120,6 +119,7 @@
       :route-data="server.return_route"
       :carrier-labels="{ ct: sysConfig.custom_ct_name || '电信', cu: sysConfig.custom_cu_name || '联通', cm: sysConfig.custom_cm_name || '移动' }"
     />
+    <div class="server-space"></div>
   </router-link>
 </template>
 

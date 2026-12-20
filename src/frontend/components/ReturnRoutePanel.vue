@@ -1,6 +1,6 @@
 <template>
   <template v-if="items.length > 0">
-    <!-- 首页卡片紧凑模式 -->
+    <!-- 首页卡片固定三行列表模式（与上方三网延迟区块左对齐、无双重边框、高度统一） -->
     <div
       v-if="variant === 'card' || variant === 'ring'"
       :class="['return-route-card', { 'return-route-card-ring': variant === 'ring' }]"
@@ -8,7 +8,7 @@
       <div
         v-for="item in items"
         :key="item.key"
-        class="return-route-chip"
+        class="return-route-row"
         :class="item.toneClass"
         :title="item.tooltip"
       >
@@ -65,7 +65,7 @@
                     <th scope="col">ASN</th>
                     <th scope="col">线路 / 运营商</th>
                     <th scope="col">RTT</th>
-                    <th scope="col">Loss</th>
+                    <th scope="col">丢包</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -78,7 +78,7 @@
                     <td
                       class="hop-col-loss"
                       :class="{ 'hop-loss-high': hop.loss >= 20, 'hop-loss-mid': hop.loss > 0 && hop.loss < 20 }"
-                      data-label="Loss"
+                      data-label="丢包"
                     >{{ hop.loss }}%</td>
                   </tr>
                 </tbody>
@@ -186,10 +186,10 @@ const items = computed(() => {
 <style scoped>
 .return-route-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-direction: column;
+  gap: 3px;
   margin-top: 6px;
-  padding: 6px 8px;
+  padding: 7px 8px;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -197,33 +197,34 @@ const items = computed(() => {
 
 .return-route-card-ring {
   margin-top: 10px;
-  padding: 6px 0 0;
+  padding: 7px 0 0;
   background: transparent;
   border: 0;
   border-top: 1px dashed var(--border-color);
   border-radius: 0;
 }
 
-.return-route-chip {
-  display: inline-flex;
+.return-route-row {
+  display: grid;
+  grid-template-columns: 2.6em minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 6px;
-  border-radius: 3px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card-solid);
+  gap: 6px;
+  min-height: 17px;
   font-size: 10.5px;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 .return-route-carrier {
   color: var(--text-secondary);
   font-weight: 600;
-  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .return-route-line {
+  min-width: 0;
+  font-size: 11px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -232,13 +233,13 @@ const items = computed(() => {
 
 .return-route-detour-tag {
   flex-shrink: 0;
-  padding: 0 4px;
-  border-radius: 2px;
+  padding: 0 5px;
+  border-radius: 3px;
   font-size: 9.5px;
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 16px;
   color: var(--accent-red);
-  border: 1px solid color-mix(in srgb, var(--accent-red) 55%, transparent);
-  background: color-mix(in srgb, var(--accent-red) 14%, transparent);
+  background: color-mix(in srgb, var(--accent-red) 12%, transparent);
 }
 
 .tone-premium .return-route-line,
@@ -253,11 +254,7 @@ const items = computed(() => {
 
 .tone-transit .return-route-line,
 .return-route-line-badge.tone-transit {
-  color: var(--accent-yellow);
-}
-
-.tone-detour {
-  border-color: color-mix(in srgb, var(--accent-red) 50%, var(--border-color));
+  color: var(--text-primary);
 }
 
 .tone-detour .return-route-line,
