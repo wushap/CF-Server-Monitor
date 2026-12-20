@@ -13,7 +13,7 @@
         :title="item.tooltip"
       >
         <span class="return-route-carrier">{{ item.carrierLabel }}</span>
-        <span class="return-route-line">{{ item.line }}</span>
+        <span class="return-route-line">{{ item.cardLine }}</span>
         <span v-if="item.detour" class="return-route-detour-tag">绕路</span>
       </div>
     </div>
@@ -165,10 +165,15 @@ const items = computed(() => {
     if (rtt !== null) tooltipParts.push(`${rtt}ms`)
     if (updatedAtText.value) tooltipParts.push(`更新 ${updatedAtText.value}`)
 
+    const cardLine = line.startsWith(carrierLabel) && line.length > carrierLabel.length
+      ? line.slice(carrierLabel.length).trim()
+      : line
+
     list.push({
       key,
       carrierLabel,
       line,
+      cardLine,
       detour: info.detour === true,
       detourReason: String(info.detour_reason || '').trim(),
       rtt,
@@ -249,7 +254,7 @@ const items = computed(() => {
 
 .tone-direct .return-route-line,
 .return-route-line-badge.tone-direct {
-  color: var(--accent-cyan);
+  color: var(--accent-blue);
 }
 
 .tone-transit .return-route-line,
