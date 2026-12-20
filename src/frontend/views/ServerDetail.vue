@@ -365,6 +365,16 @@
           <canvas ref="lossChartRef"></canvas>
         </div>
       </div>
+
+      <ReturnRoutePanel
+        variant="detail"
+        :route-data="server.return_route"
+        :carrier-labels="{
+          ct: appConfig?.custom_ct_name || '电信',
+          cu: appConfig?.custom_cu_name || '联通',
+          cm: appConfig?.custom_cm_name || '移动'
+        }"
+      />
     </div>
     </template>
 
@@ -401,6 +411,7 @@ import { useRoute, useRouter } from 'vue-router'
 import TerminalHeader from '../components/TerminalHeader.vue'
 import Footer from '../components/Footer.vue'
 import OsIcon from '../components/OsIcon.vue'
+import ReturnRoutePanel from '../components/ReturnRoutePanel.vue'
 import LiveConnectionTimeoutModal from '../components/LiveConnectionTimeoutModal.vue'
 import { fetchServerDetail, fetchAllHistory, fetchConfig, formatBytes, createLiveSocket, getFlagRegionCode, isServerOnline, normalizeLiveSocketTimeoutMinutes } from '../utils/api.js'
 import { isAdminLoggedIn } from '../utils/http'

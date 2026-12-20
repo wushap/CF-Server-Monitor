@@ -1,5 +1,6 @@
 import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from '../middleware/auth.js';
 import { getDashboardLatencyHistory, getLatestMetrics, getLatestMetricsForAllServers } from '../database/schema.js';
+import { getAllRouteSummaries, getServerRouteDetail } from './returnRoute.js';
 import { getAllServers, getServerDetail } from '../utils/cache.js';
 import { mergeMetricsIntoServer, coerceNumericMetricFields } from '../utils/metrics.js';
 import { normalizeLongHistoryPoints } from '../utils/settings.js';
@@ -196,11 +197,15 @@ export async function handleServerAPI(request, env, sys) {
   const server = await getServerDetail(env.DB, id, canViewPrivate);
   if (!server) return createNotFoundResponse('Server not found');
   
-  const [latestMetrics, realtimeState] = await Promise.all([
+  const [latestMetrics, realtimeState, returnRoute] = await Promise.all([
     getLatestMetrics(env.DB, id, server),
-    getRealtimeStateForServers(env, [id])
+    getRealtimeStateForServers(env, [id]),
+    getServerRouteDetail(env.DB, id)
   ]);
   mergeMetricsIntoServer(server, latestMetrics);
+  if (returnRoute) {
+    server.return_route = returnRoute;
+  }
   server.latestReportUpdates = realtimeState.latestReportUpdates;
   server.sysConfig = {
     long_history_points: Number(normalizeLongHistoryPoints(sys.long_history_points))
@@ -222,14 +227,21 @@ export async function handleServersAPI(request, env, sys) {
   const shouldIncludeLatencyHistory = sys.show_three_net_details === 'true';
   
   const serverIds = results.map(server => server.id).filter(Boolean);
-  const [latestMetricsMap, realtimeState, latencyHistory] = await Promise.all([
+  const [latestMetricsMap, realtimeState, latencyHistory, routeSummaries] = await Promise.all([
     getLatestMetricsForAllServers(env.DB),
     getRealtimeStateForServers(env, serverIds),
     shouldIncludeLatencyHistory
       ? getDashboardLatencyHistory(env.DB, results)
-      : Promise.resolve(new Map())
+      : Promise.resolve(new Map()),
+    getAllRouteSummaries(env.DB)
   ]);
   attachLatencyHistoryToServers(results, latencyHistory);
+  for (const server of results) {
+    const routeSummary = routeSummaries.get(String(server.id));
+    if (routeSummary) {
+      server.return_route = routeSummary;
+    }
+  }
   
   const now = Date.now();
   let globalOnline = 0;

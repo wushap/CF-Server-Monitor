@@ -115,12 +115,18 @@
       :format-loss-value="formatLossValue"
       :is-ping-valid="isPingValid"
     />
+    <ReturnRoutePanel
+      variant="card"
+      :route-data="server.return_route"
+      :carrier-labels="{ ct: sysConfig.custom_ct_name || '电信', cu: sysConfig.custom_cu_name || '联通', cm: sysConfig.custom_cm_name || '移动' }"
+    />
   </router-link>
 </template>
 
 <script setup>
 import OsIcon from './OsIcon.vue'
 import ServerLatencyPanel from './ServerLatencyPanel.vue'
+import ReturnRoutePanel from './ReturnRoutePanel.vue'
 import { DEFAULT_SERVER_CARD_CONFIG, useServerCardData } from '../composables/useServerCardData'
 
 const props = defineProps({
