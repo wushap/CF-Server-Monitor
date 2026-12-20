@@ -56,6 +56,7 @@ KNOWN_ASN = {
     "AS3491": "PCCW",
     "AS6939": "HE",
     "AS6461": "Zayo",
+    "AS46887": "Zayo",
     "AS4637": "Telstra",
     "AS2516": "KDDI",
     "AS4713": "OCN",
@@ -70,6 +71,7 @@ KNOWN_ASN = {
     "AS63956": "Zenlayer",
     "AS21859": "Zenlayer",
     "AS9002": "RETN",
+    "AS9121": "Turk Telekom",
     "AS7018": "AT&T",
     "AS701": "Verizon",
     "AS7922": "Comcast",
@@ -85,22 +87,36 @@ KNOWN_ASN = {
     "AS45102": "Alibaba",
     "AS132203": "Tencent",
     "AS35916": "Multacom",
+    "AS36352": "ColoCrossing",
+    "AS213535": "YottaSrc",
     "AS20473": "Vultr",
     "AS14061": "DigitalOcean",
     "AS24940": "Hetzner",
     "AS16276": "OVH",
     "AS63949": "Akamai/Linode",
+    "AS135089": "电信广州IDC",
+    "AS17816": "联通169省网",
+    "AS136958": "联通广州IDC",
+    "AS56040": "移动广东CMNET",
 }
 
-# 源机房自有云 ASN（不作为“第三方国际中转商”计入，仅在完整路径里展示）
+# 源机房自有云 / 托管商 ASN（不作为“第三方国际中转商”计入，仅在完整路径里展示）
 ORIGIN_CLOUD_ASNS = {
     "AS16509", "AS14618", "AS31898", "AS15169", "AS8075", "AS13335",
-    "AS45102", "AS132203", "AS35916", "AS20473", "AS14061", "AS24940",
-    "AS16276", "AS63949",
+    "AS45102", "AS132203", "AS35916", "AS36352", "AS213535", "AS20473",
+    "AS14061", "AS24940", "AS16276", "AS63949",
+}
+
+# 国内省网 / 落地 IDC ASN 回退映射（当骨干跳点丢弃 ICMP 未露出 AS4134/AS4837/AS9808 时推断主干）
+CN_PROVINCIAL_FALLBACK = {
+    "AS135089": ("AS4134", "电信163"),
+    "AS17816": ("AS4837", "联通4837"),
+    "AS136958": ("AS4837", "联通4837"),
+    "AS56040": ("AS9808", "移动CMNET"),
 }
 
 # 常见省网 / 落地 IDC ASN 关键字（遇到国内主干后再出现的省网不再覆写主干）
-CN_ORG_KEYWORDS = ("CHINANET", "CHINA169", "CMNET", "UNICOM", "CHINATELECOM", "CHINAMOBILE")
+CN_ORG_KEYWORDS = ("CHINANET", "CHINA169", "CMNET", "UNICOM", "CHINATELECOM", "CHINAMOBILE", "电信", "联通", "移动")
 
 _asn_dns_cache = {}
 
@@ -125,11 +141,35 @@ def find_default_config():
     candidates = [
         os.path.expanduser("~/.cf-probe/config.conf"),
         "/root/.cf-probe/config.conf",
+        "/etc/config/cf-probe/config.conf",
     ] + sorted(glob.glob("/home/*/.cf-probe/config.conf"))
     for path in candidates:
         if os.path.isfile(path):
             return path
     return None
+
+
+def normalize_asn_field(raw_asn):
+    """兼容 mtr -z 返回的多源 ASN（如 'AS3491 31713'），提取首个有效 AS 号。"""
+    s = str(raw_asn or "").strip().upper()
+    if not s or "???" in s:
+        return ""
+    m = re.search(r"(?:AS)?(\d+)", s)
+    return f"AS{m.group(1)}" if m else ""
+
+
+def clean_cymru_org(org):
+    org = org.split(",")[0].strip()
+    if " - " in org:
+        left, right = org.split(" - ", 1)
+        left, right = left.strip(), right.strip()
+        if right and (left.isupper() or left.startswith("AS-") or left.lower() == right.lower()):
+            org = right
+        elif left:
+            org = left
+    org = re.sub(r"\b(Inc\.?|LLC\.?|Ltd\.?|Corp\.?|Corporation|Anonim|Sirketi|Telekomunikasyon|Co\.?)\b", "", org, flags=re.I)
+    org = re.sub(r"\s+", " ", org).strip(" -.,")
+    return org[:24]
 
 
 def query_cymru_txt_udp(domain, dns_server="1.1.1.1", timeout=2.0):
@@ -206,10 +246,9 @@ def lookup_asn_name(asn):
         try:
             txt = query_cymru_txt_udp(f"{asn}.asn.cymru.com", dns_server=server, timeout=1.8)
             if "|" in txt:
-                org = txt.split("|")[-1].strip()
-                org = org.split(",")[0].strip()
+                org = clean_cymru_org(txt.split("|")[-1].strip())
                 if org:
-                    name = org[:36]
+                    name = org
                     break
         except Exception:
             continue
@@ -258,35 +297,35 @@ def resolve_target_ip(host_spec):
     return ip_str
 
 
-def run_mtr(mtr_bin, ip_str, count=3, max_hops=16):
+def run_mtr(mtr_bin, ip_str, count=3, max_hops=22):
     interval = "0.2" if hasattr(os, "geteuid") and os.geteuid() == 0 else "1"
     # 优先 --json；若老版本 mtr 不支持 -j，回退解析 -rw
     cmd_json = [mtr_bin, "-n", "-z", "-j", "-c", str(count), "-i", interval, "-m", str(max_hops), ip_str]
-    proc = subprocess.run(cmd_json, capture_output=True, text=True, timeout=25, shell=False)
+    proc = subprocess.run(cmd_json, capture_output=True, text=True, timeout=30, shell=False)
     if proc.returncode == 0 and proc.stdout.strip().startswith("{"):
         data = json.loads(proc.stdout)
         hubs = data.get("report", {}).get("hubs", [])
         parsed = []
         for h in hubs:
             hip = str(h.get("host", "???")).strip()
-            asn = str(h.get("ASN", "AS???")).strip()
+            asn = normalize_asn_field(h.get("ASN", ""))
             if hip == "???" or not hip:
                 continue
             parsed.append({
                 "hop": int(h.get("count", 0)),
                 "ip": hip,
-                "asn": "" if asn == "AS???" else asn.upper(),
+                "asn": asn,
                 "rtt": round(float(h.get("Avg", 0.0)), 1),
                 "loss": round(float(h.get("Loss%", 0.0)), 1),
             })
         return parsed
 
     cmd_txt = [mtr_bin, "-n", "-z", "-r", "-w", "-c", str(count), "-i", interval, "-m", str(max_hops), ip_str]
-    proc = subprocess.run(cmd_txt, capture_output=True, text=True, timeout=25, shell=False)
+    proc = subprocess.run(cmd_txt, capture_output=True, text=True, timeout=30, shell=False)
     parsed = []
     for line in proc.stdout.splitlines():
         m = re.match(
-            r"^\s*(\d+)\.\|--\s+(AS\S+)\s+(\S+)\s+([\d.]+)%\s+\d+\s+[\d.]+\s+([\d.]+)",
+            r"^\s*(\d+)\.\|--\s+(AS[^\s]+)\s+(\S+)\s+([\d.]+)%\s+\d+\s+[\d.]+\s+([\d.]+)",
             line,
         )
         if not m:
@@ -297,7 +336,7 @@ def run_mtr(mtr_bin, ip_str, count=3, max_hops=16):
         parsed.append({
             "hop": hop,
             "ip": hip,
-            "asn": "" if asn == "AS???" else asn.upper(),
+            "asn": normalize_asn_field(asn),
             "rtt": round(avg, 1),
             "loss": round(loss, 1),
         })
@@ -344,6 +383,24 @@ def analyze_route(carrier, target_ip, raw_hops):
             backbone_asn = bb_asn
             backbone = bb_name
 
+    # 若骨干跳点被 ICMP 过滤但末端出现了已知国内省网/IDC ASN，回退推断归属主干
+    if backbone_hop_idx is None:
+        for idx, h in enumerate(hops):
+            asn = h["asn"]
+            upper_name = (h["name"] or "").upper()
+            fb = CN_PROVINCIAL_FALLBACK.get(asn)
+            if not fb:
+                if "CHINANET" in upper_name or "CHINATELECOM" in upper_name:
+                    fb = ("AS4134", "电信163")
+                elif "CHINA169" in upper_name or "UNICOM" in upper_name:
+                    fb = ("AS4837", "联通4837")
+                elif "CMNET" in upper_name or "CHINAMOBILE" in upper_name:
+                    fb = ("AS9808", "移动CMNET")
+            if fb:
+                backbone_hop_idx = idx
+                backbone_asn, backbone = fb
+                break
+
     # 细分电信 CN2 GIA / GT
     if has_59_43:
         backbone_asn = "AS4809"
@@ -355,25 +412,43 @@ def analyze_route(carrier, target_ip, raw_hops):
             if s["asn"] == "AS4809":
                 s["name"] = backbone
 
-    # 提取进入国内主干前的国际中转商（排除源机房自有云 ASN 与内网/未知 ASN）
+    # 提取进入国内主干前的国际中转商（排除源机房自有云 ASN 与内网/未知 ASN，按名称去重，保留临近国内的最后 2 段）
     pre_hops = hops[:backbone_hop_idx] if backbone_hop_idx is not None else hops
+    first_origin_asn = None
+    for h in pre_hops:
+        if h["asn"]:
+            if h["hop"] <= 2 and h["rtt"] <= 30.0 and h["asn"] not in KNOWN_ASN:
+                first_origin_asn = h["asn"]
+            break
+
     transit_list = []
     for h in pre_hops:
         asn = h["asn"]
-        if not asn or asn in ORIGIN_CLOUD_ASNS or asn in CN_BACKBONE_ASN:
+        if not asn or asn in ORIGIN_CLOUD_ASNS or asn in CN_BACKBONE_ASN or asn in CN_PROVINCIAL_FALLBACK:
             continue
         if any(kw in h["name"].upper() for kw in CN_ORG_KEYWORDS):
             continue
-        if not transit_list or transit_list[-1]["asn"] != asn:
-            transit_list.append({"asn": asn, "name": h["name"] or asn, "min_rtt": h["rtt"], "max_rtt": h["rtt"]})
+        tname = h["name"] or asn
+        if not transit_list or (transit_list[-1]["asn"] != asn and transit_list[-1]["name"] != tname):
+            transit_list.append({"asn": asn, "name": tname, "min_rtt": h["rtt"], "max_rtt": h["rtt"]})
         else:
             transit_list[-1]["min_rtt"] = min(transit_list[-1]["min_rtt"], h["rtt"])
             transit_list[-1]["max_rtt"] = max(transit_list[-1]["max_rtt"], h["rtt"])
 
-    transit = " → ".join(t["name"] for t in transit_list[:2])
-    transit_asn = transit_list[0]["asn"] if transit_list else ""
+    # 若首跳是 VPS 所在本地小机房 ASN 且后续已有更明确的国际中转商，优先展示真正的国际中转商
+    if len(transit_list) > 1 and first_origin_asn and transit_list[0]["asn"] == first_origin_asn:
+        transit_list = transit_list[1:]
 
-    # 绕路检测：如果在进入中国主干之前，某个国际中转内部出现 >= 80ms 的跨洲大跃迁（如日/港/新经 Cogent 绕美西）
+    selected_transits = transit_list[-2:]
+    transit = " → ".join(t["name"] for t in selected_transits)
+    transit_asn = selected_transits[-1]["asn"] if selected_transits else ""
+
+    # 取最后有效跳 RTT
+    final_rtt = hops[-1]["rtt"] if hops else None
+
+    # 绕路检测：区分“经第三大洲中转绕路”与“欧美直连中国的正常跨洋跃迁”
+    # 1) 进入中国前出现 >=85ms 跃迁 (rtt>=105ms) 且到达国内末端又额外增加 >=45ms（如日->美->中、美->欧->中）
+    # 2) 或在海外中转内部出现 >=180ms 极端跨洲跃迁 (rtt>=210ms，如日->欧 TATA)
     detour = False
     detour_reason = ""
     if pre_hops:
@@ -384,7 +459,10 @@ def analyze_route(carrier, target_ip, raw_hops):
                 continue
             if prev_foreign_rtt is not None:
                 jump = h["rtt"] - prev_foreign_rtt
-                if jump >= 80.0 and h["rtt"] >= 100.0:
+                after_tail = (final_rtt - h["rtt"]) if final_rtt is not None else 0.0
+                if (jump >= 85.0 and h["rtt"] >= 105.0 and after_tail >= 45.0) or (
+                    jump >= 180.0 and h["rtt"] >= 210.0
+                ):
                     detour = True
                     detour_reason = f"{h['name']} 跨洲绕路 (+{int(round(jump))}ms)"
                     break
@@ -404,11 +482,6 @@ def analyze_route(carrier, target_ip, raw_hops):
         line = " → ".join(s["name"] for s in as_path[:3])
     else:
         line = "未知线路"
-
-    # 取最后有效跳或国内入口跳 RTT
-    final_rtt = None
-    if hops:
-        final_rtt = hops[-1]["rtt"]
 
     return {
         "target": target_ip,
